@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nordbahn - Northern German Landscape</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+        }
+
+        /* Container for the view */
+        #window-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            box-shadow: inset 0 0 150px rgba(0,0,0,0.7);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* The Train Window Glass Effect */
+        .glass-reflection {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(115deg, 
+                rgba(255,255,255,0.05) 0%, 
+                rgba(255,255,255,0.0) 30%, 
+                rgba(255,255,255,0.0) 40%, 
+                rgba(255,255,255,0.02) 45%, 
+                rgba(255,255,255,0.0) 100%);
+            pointer-events: none;
+            z-index: 10;
+            /* Subtle noise for realism */
+            filter: contrast(120%) brightness(90%);
+        }
+
+        /* Cinematic Vignette */
+        .vignette {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.6) 100%);
+            pointer-events: none;
+            z-index: 11;
+        }
+
+        /* Loading text */
+        #status {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255,255,255,0.5);
+            font-family: monospace;
+            font-size: 12px;
+            z-index: 12;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="window-container">
+        <div class="glass-reflection"></div>
+        <div class="vignette"></div>
+        <canvas id="canvas"></canvas>
+        <div id="status">Niedersachsen Express • 140 km/h</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); // Optimize for non-transparent back
+
+        let width, height;
+        let frameCount = 0;
+
+        // --- CONFIGURATION ---
+        const SPEED_BASE = 1.5; // Global speed multiplier
+        const WIND_SPEED = 0.02; // Speed of turbine rotation
+        
+        // Colors (Northern German Palette)
+        const colors = {
+            skyTop: '#8CA6B5',       // Overcast blueish grey
+            skyBottom: '#D6E2E8',    // Hazy white horizon
+            fog: '#D6E2E8',
+            groundFar: '#5A6B53',    // Muted distant green
+            groundMid: '#4C613E',    // Mid green
+            groundClose: '#3B5230',  // Darker, faster green
+            turbine: '#E8E8E8',      // Off-white for turbines
+            brickRed: '#8A4B3B',     // North German Brick
+            roofDark: '#2F2F2F'      // Dark tiles
+        };
+
+        // Resize handling
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- PROCEDURAL GENERATION CLASSES ---
+
+        class Layer {
+            constructor(speedMod, yOffset, color, hasObjects = false, objectType = null) {
+                this.speedMod = speedMod;
+                this.yOffset = yOffset; // 0 to 1 (percent of height)
+                this.color = color;
+                this.offsetX = 0;
+                this.hasObjects = hasObjects;
+                this.objectType = objectType;
+                this.objects = [];
+                this.nextObjectAt = 0;
+            }
+
+            update(speed) {
+                this.offsetX -= speed * this.speedMod;
+                if (this.offsetX <= -width) {
+                    this.offsetX += width; // Simple loop for ground plane
+                }
+
+                // Handle Objects (Trees, Houses, Turbines)
+                if (this.hasObjects) {
+                    // Move objects
+                    for (let i = this.objects.length - 1; i >= 0; i--) {
+                        this.objects[i].x -= speed * this.speedMod;
+                        // Remove if off screen
+                        if (this.objects[i].x < -200) {
+                            this.objects.splice(i, 1);
+                        }
+                    }
+
+                    // Spawn new objects
+                    if (this.nextObjectAt <= 0) {
+                        this.spawnObject();
+                        // Random gap until next object
+                        this.nextObjectAt = width * (Math.random() * 0.8 + 0.2) * (2 / this.speedMod); 
+                    } else {
+                        this.nextObjectAt -= speed * this.speedMod;
+                    }
+                }
+            }
+
+            spawnObject() {
+                const type = this.objectType;
+                let obj = { x: width + 100, type: type };
+
+                if (type === 'turbine') {
+                    obj.scale = 0.3 + Math.random() * 0.3;
+                    obj.rotationOffset = Math.random() * Math.PI * 2;
+                } else if (type === 'house') {
+                    obj.scale = 0.4 + Math.random() * 0.2;
+                    obj.width = 60 + Math.random() * 40;
+                } else if (type === 'tree') {
+                    obj.scale = 0.5 + Math.random() * 0.5;
+                    obj.treeType = Math.random() > 0.7 ? 'poplar' : 'oak';
+                } else if (type === 'fence') {
+                    // Fences are drawn in a loop, handled differently in draw
+                }
+                
+                this.objects.push(obj);
+            }
+
+            draw(ctx) {
+                const groundY = height * this.yOffset;
+                
+                // Draw Ground
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.moveTo(0, groundY);
+                // Slight curve to ground for realism
+                ctx.lineTo(width, groundY);
+                ctx.lineTo(width, height);
+                ctx.lineTo(0, height);
+                ctx.fill();
+
+                // Draw Objects
+                if (this.hasObjects) {
+                    // Sort by Y (fake z-index within layer) or just draw
+                    this.objects.forEach(obj => {
+                        ctx.save();
+                        ctx.translate(obj.x, groundY + 10); // +10 to bury slightly in grass
+                        const scale = obj.scale * (0.5 + this.yOffset * 0.5); // Perspective scale
+                        ctx.scale(scale, scale);
+
+                        if (obj.type === 'turbine') this.drawTurbine(ctx, obj);
+                        if (obj.type === 'house') this.drawHouse(ctx, obj);
+                        if (obj.type === 'tree') this.drawTree(ctx, obj);
+                        
+                        ctx.restore();
+                    });
+                }
+            }
+
+            drawTurbine(ctx, obj) {
+                // Pole
+                ctx.fillStyle = colors.turbine;
+                ctx.beginPath();
+                ctx.moveTo(-3, 0);
+                ctx.lineTo(3, 0);
+                ctx.lineTo(1, -150);
+                ctx.lineTo(-1, -150);
+                ctx.fill();
+
+                // Hub
+                ctx.save();
+                ctx.translate(0, -150);
+                ctx.beginPath();
+                ctx.arc(0,0, 4, 0, Math.PI*2);
+                ctx.fill();
+
+                // Blades
+                const rotation = frameCount * WIND_SPEED + obj.rotationOffset;
+                ctx.rotate(rotation);
+                
+                for(let i=0; i<3; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(0,0);
+                    ctx.quadraticCurveTo(10, -30, 2, -80);
+                    ctx.lineTo(-2, -80);
+                    ctx.quadraticCurveTo(-5, -30, 0, 0);
+                    ctx.fillStyle = '#DDD'; // Slightly darker blade
+                    ctx.fill();
+                    ctx.rotate((Math.PI * 2) / 3);
+                }
+                ctx.restore();
+            }
+
+            drawHouse(ctx, obj) {
+                const w = obj.width;
+                const h = 40;
+                
+                // Main body (Red Brick)
+                ctx.fillStyle = colors.brickRed;
+                ctx.fillRect(-w/2, -h, w, h);
+
+                // Roof (Dark tiles)
+                ctx.fillStyle = colors.roofDark;
+                ctx.beginPath();
+                ctx.moveTo(-w/2 - 5, -h);
+                ctx.lineTo(0, -h - 25);
+                ctx.lineTo(w/2 + 5, -h);
+                ctx.fill();
+
+                // Windows
+                ctx.fillStyle = '#1a1a1a';
+                const winW = 8;
+                const winH = 12;
+                if (w > 60) {
+                    ctx.fillRect(-w/4 - winW/2, -h + 10, winW, winH);
+                    ctx.fillRect(w/4 - winW/2, -h + 10, winW, winH);
+                } else {
+                    ctx.fillRect(-winW/2, -h + 10, winW, winH);
+                }
+            }
+
+            drawTree(ctx, obj) {
+                // Trunk
+                ctx.fillStyle = '#2d241b';
+                ctx.fillRect(-3, -20, 6, 20);
+
+                if (obj.treeType === 'poplar') {
+                    // Tall thin tree
+                    ctx.fillStyle = '#2d3a26';
+                    ctx.beginPath();
+                    ctx.moveTo(-8, -15);
+                    ctx.lineTo(0, -90);
+                    ctx.lineTo(8, -15);
+                    ctx.fill();
+                } else {
+                    // Round oak
+                    ctx.fillStyle = '#354a2e';
+                    ctx.beginPath();
+                    ctx.arc(0, -50, 25, 0, Math.PI*2);
+                    ctx.fill();
+                    // Highlight
+                    ctx.fillStyle = '#435e3a';
+                    ctx.beginPath();
+                    ctx.arc(-5, -55, 15, 0, Math.PI*2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        // --- FENCE LAYER (Special case for high speed foreground) ---
+        class FenceLayer {
+            constructor(speedMod, yOffset) {
+                this.speedMod = speedMod;
+                this.yOffset = yOffset;
+                this.offsetX = 0;
+                this.postSpacing = 100;
+            }
+
+            update(speed) {
+                this.offsetX -= speed * this.speedMod;
+                if (this.offsetX <= -this.postSpacing) this.offsetX += this.postSpacing;
+            }
+
+            draw(ctx) {
+                const y = height * this.yOffset;
+                ctx.fillStyle = '#2a2a2a'; // Dark wood
+                
+                // Draw wires
+                ctx.strokeStyle = 'rgba(50,50,50,0.5)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(0, y - 15);
+                ctx.lineTo(width, y - 15);
+                ctx.moveTo(0, y - 5);
+                ctx.lineTo(width, y - 5);
+                ctx.stroke();
+
+                // Draw posts
+                for (let x = this.offsetX; x < width; x += this.postSpacing) {
+                    // Add some motion blur logic by drawing it slightly wide
+                    ctx.fillRect(x, y - 25, 6, 30);
+                }
+            }
+        }
+
+        // --- INITIALIZATION ---
+
+        const layers = [
+            // Far Horizon (Slowest)
+            new Layer(0.2, 0.50, colors.groundFar, false),
+            // Mid Ground 1 (Turbines)
+            new Layer(0.5, 0.55, colors.groundMid, true, 'turbine'),
+            // Mid Ground 2 (Houses & Trees)
+            new Layer(1.0, 0.65, '#465a38', true, 'house'),
+            // Mid Ground 3 (Trees)
+            new Layer(1.5, 0.75, colors.groundClose, true, 'tree'),
+            // Foreground (Fastest)
+            new Layer(3.0, 1.0, 'transparent', false) // Placeholder for depth calc
+        ];
+        
+        const fence = new FenceLayer(4.0, 0.95);
+
+        // --- MAIN LOOP ---
+
+        function drawSky() {
+            const gradient = ctx.createLinearGradient(0, 0, 0, height * 0.6);
+            gradient.addColorStop(0, colors.skyTop);
+            gradient.addColorStop(1, colors.skyBottom);
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+        }
+
+        function drawMist() {
+            // Atmospheric perspective
+            const gradient = ctx.createLinearGradient(0, height*0.4, 0, height*0.6);
+            gradient.addColorStop(0, 'rgba(214, 226, 232, 0)');
+            gradient.addColorStop(0.8, 'rgba(214, 226, 232, 0.6)');
+            gradient.addColorStop(1, 'rgba(214, 226, 232, 0)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, height*0.4, width, height*0.3);
+        }
+
+        function animate(time) {
+            frameCount++;
+            
+            // Calculate shake (train vibration)
+            const shakeY = Math.sin(time * 0.05) * 0.5 + (Math.random() - 0.5) * 1.0;
+            
+            ctx.clearRect(0, 0, width, height);
+            
+            // Apply shake
+            ctx.save();
+            ctx.translate(0, shakeY);
+
+            drawSky();
+            drawMist();
+
+            // Update and Draw Layers
+            const currentSpeed = 5 * SPEED_BASE; // Base pixel movement per frame
+            
+            layers.forEach(layer => {
+                layer.update(currentSpeed);
+                layer.draw(ctx);
+            });
+
+            // Fence is closest
+            fence.update(currentSpeed);
+            fence.draw(ctx);
+            
+            ctx.restore();
+
+            requestAnimationFrame(animate);
+        }
+
+        // Start
+        requestAnimationFrame(animate);
+
+    </script>
+</body>
+</html>
